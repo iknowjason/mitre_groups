@@ -42,7 +42,15 @@ def llm_summarize(url):
         # Load webpage content with User-Agent to bypass Akamai 403
         ua_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
         response = requests.get(url, headers=ua_headers)
-        response.raise_for_status()
+
+        # Graceful handling if the CISA CDN (Akamai) gates this advisory request.
+        # Skip this one advisory (no file written) rather than raising, so the
+        # loop can continue with the remaining feed entries.
+        if response.status_code != 200:
+            print(f"[!] Skipping {url} -- HTTP {response.status_code} "
+                  f"(CISA/Akamai gated this request; expected 200 OK). No file written.")
+            return
+
         soup = BeautifulSoup(response.text, "html.parser")
         page_text = soup.get_text(separator="\n", strip=True)
         documents = [Document(text=page_text)]
@@ -72,6 +80,15 @@ def llm_summarize(url):
 cisa_all_alerts = "https://www.cisa.gov/cybersecurity-advisories/all.xml"
 ua_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 response = requests.get(cisa_all_alerts, headers=ua_headers)
+
+# Graceful handling if Akamai gates the RSS feed request. Without the feed
+# there are no advisories to summarize, so exit cleanly with a clear message.
+if response.status_code != 200:
+    print(f"[!] Expected HTTP 200 but received {response.status_code} for the RSS feed.")
+    print("[!] The CISA site is behind the Akamai CDN and may be blocking automated")
+    print("    requests (typically HTTP 403). No feed data to summarize. Exiting.")
+    sys.exit(1)
+
 feed = feedparser.parse(response.text)
 
 for entry in feed.entries:
