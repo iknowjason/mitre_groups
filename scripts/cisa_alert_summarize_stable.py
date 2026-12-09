@@ -27,13 +27,20 @@ import requests
 from llama_index.core import SummaryIndex
 from llama_index.core import Document
 from llama_index.core import Settings
-from llama_index.llms.openai import OpenAI
+from llama_index.llms.openai_like import OpenAILike
 
 # Pin the LLM to an allowed model. LlamaIndex's default LLM is gpt-3.5-turbo,
 # which is deprecated and returns HTTP 404 on the SANS LiteLLM proxy. The API key
 # and base URL still come from the environment (OPENAI_API_KEY / OPENAI_API_BASE);
-# only the model needs to change. gpt-4o is on the SANS allow-list.
-Settings.llm = OpenAI(model="gpt-4o")
+# only the model needs to change.
+#
+# We use OpenAILike rather than the OpenAI class: OpenAI() validates the model
+# name against a table hardcoded in the llama-index-llms-openai package and
+# raises "ValueError: Unknown model" for any model newer than the installed
+# package. OpenAILike skips that table, so it works with whatever model names
+# the proxy serves. It needs the context window stated explicitly.
+MODEL = "gpt-6.2-sol"
+Settings.llm = OpenAILike(model=MODEL, is_chat_model=True, context_window=400000)
 
 logging.basicConfig(stream=sys.stdout, level=logging.INFO)
 logging.getLogger().addHandler(logging.StreamHandler(stream=sys.stdout))

@@ -19,7 +19,7 @@ persistent_client = chromadb.PersistentClient(path=chroma_db)
 # set the model and temperature
 # set the model and temperature
 llm = ChatOpenAI(
-    model="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    model="gpt-6.2-sol",
     #temperature=0.1
     temperature=0
 )
