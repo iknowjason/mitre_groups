@@ -26,6 +26,33 @@ Settings.llm = OpenAILike(model=MODEL, is_chat_model=True, context_window=400000
 logging.basicConfig(stream=sys.stdout, level=logging.INFO)
 logging.getLogger().addHandler(logging.StreamHandler(stream=sys.stdout))
 
+
+def fetch_url(url):
+    """Fetch url past Akamai's bot gate.
+
+    CISA sits behind the Akamai CDN, which fingerprints the whole TLS/HTTP2
+    stack -- not just the User-Agent -- so plain requests with a spoofed UA
+    still gets an HTTP 403. curl_cffi impersonating Chrome sends a real
+    browser's TLS/HTTP2 fingerprint and headers together, which clears the
+    gate. Do NOT add manual browser headers with curl_cffi -- the preset
+    supplies them. Fall back to plain requests if curl_cffi isn't installed.
+    """
+    try:
+        from curl_cffi import requests as curl_requests
+        return curl_requests.get(url, impersonate="chrome", timeout=30)
+    except ImportError:
+        print("[!] curl_cffi not installed; falling back to plain requests (may 403).")
+        print("[!] To enable the CDN-resistant fetch: pip install curl_cffi")
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/126.0.0.0 Safari/537.36"
+            )
+        }
+        return requests.get(url, headers=headers)
+
+
 def llm_summarize(url):
     """
     Fetches the advisory from the given URL, generates a summary using LlamaIndex,
@@ -39,9 +66,8 @@ def llm_summarize(url):
         advisory_id = url.split('/')[-1]
         file_name = f"{advisory_id}.txt"
 
-        # Load webpage content with User-Agent to bypass Akamai 403
-        ua_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        response = requests.get(url, headers=ua_headers)
+        # Load webpage content (curl_cffi impersonates Chrome to get past Akamai)
+        response = fetch_url(url)
 
         # Graceful handling if the CISA CDN (Akamai) gates this advisory request.
         # Skip this one advisory (no file written) rather than raising, so the
@@ -78,8 +104,8 @@ def llm_summarize(url):
         print(f"[!] Error processing {url}: {str(e)}")
 
 cisa_all_alerts = "https://www.cisa.gov/cybersecurity-advisories/all.xml"
-ua_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-response = requests.get(cisa_all_alerts, headers=ua_headers)
+# Fetch the RSS feed (curl_cffi impersonates Chrome to get past Akamai)
+response = fetch_url(cisa_all_alerts)
 
 # Graceful handling if Akamai gates the RSS feed request. Without the feed
 # there are no advisories to summarize, so exit cleanly with a clear message.
