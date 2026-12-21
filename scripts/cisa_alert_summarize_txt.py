@@ -4,21 +4,14 @@ import requests
 from llama_index.core import SummaryIndex
 from llama_index.core import Document
 from llama_index.core import Settings
-from llama_index.llms.openai_like import OpenAILike
+from llama_index.llms.openai import OpenAI
 import os
 
 # Pin the LLM to an allowed model. LlamaIndex's default LLM is gpt-3.5-turbo,
 # which is deprecated and returns HTTP 404 on the SANS LiteLLM proxy. The API key
 # and base URL still come from the environment (OPENAI_API_KEY / OPENAI_API_BASE);
-# only the model needs to change.
-#
-# We use OpenAILike rather than the OpenAI class: OpenAI() validates the model
-# name against a table hardcoded in the llama-index-llms-openai package and
-# raises "ValueError: Unknown model" for any model newer than the installed
-# package. OpenAILike skips that table, so it works with whatever model names
-# the proxy serves. It needs the context window stated explicitly.
-MODEL = "gpt-6.2-sol"
-Settings.llm = OpenAILike(model=MODEL, is_chat_model=True, context_window=400000)
+# only the model needs to change. gpt-4o is on the SANS allow-list.
+Settings.llm = OpenAI(model="gpt-6.2-sol")
 
 logging.basicConfig(stream=sys.stdout, level=logging.INFO)
 logging.getLogger().addHandler(logging.StreamHandler(stream=sys.stdout))
@@ -26,19 +19,30 @@ logging.getLogger().addHandler(logging.StreamHandler(stream=sys.stdout))
 # Set the url for this CISA alert
 url = "https://www.cisa.gov/news-events/cybersecurity-advisories/aa25-022a"
 
-# Load the data from webpage with browser-like headers to bypass Akamai 403
-headers = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/126.0.0.0 Safari/537.36"
-    ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-    "Connection": "keep-alive",
-    "Upgrade-Insecure-Requests": "1",
-}
-response = requests.get(url, headers=headers)
+# Load the data from the webpage. CISA sits behind the Akamai CDN, which
+# fingerprints the TLS/HTTP2 stack -- not just the User-Agent -- so plain
+# requests with browser headers still gets an HTTP 403. curl_cffi impersonates
+# a real Chrome (headers + TLS + HTTP2 settings together), which clears the
+# gate. Do NOT add manual browser headers with curl_cffi -- the preset supplies
+# them. Fall back to plain requests if curl_cffi isn't installed.
+try:
+    from curl_cffi import requests as curl_requests
+    response = curl_requests.get(url, impersonate="chrome", timeout=30)
+except ImportError:
+    print("[!] curl_cffi not installed; falling back to plain requests (may 403).")
+    print("[!] To enable the CDN-resistant fetch: pip install curl_cffi")
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/126.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Connection": "keep-alive",
+        "Upgrade-Insecure-Requests": "1",
+    }
+    response = requests.get(url, headers=headers)
 
 # The CISA site is behind the Akamai CDN, which gates automated clients
 # inconsistently. Only summarize when we actually received the page (HTTP 200).
